@@ -38,7 +38,9 @@ def create_db_if_not_exists(sync_url: str) -> None:
 def init_db(async_url: str) -> None:
     """Initialise the async engine and session factory."""
     global _session_factory
-    engine = create_async_engine(async_url)
+    # pool_pre_ping: a PostgreSQL restart kills pooled connections, and
+    # without it the first query on each one fails.
+    engine = create_async_engine(async_url, pool_pre_ping=True)
     _session_factory = async_sessionmaker(engine, expire_on_commit=False)
 
 
