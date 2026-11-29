@@ -2,6 +2,9 @@
 
 import uuid
 
+import psycopg
+from hotline_prices import db
+from sqlalchemy import text
 from hotline_prices.db import (
     config_claim,
     config_create,
@@ -147,3 +150,24 @@ async def test_list_for_owner_orders_newest_first(db_ready):
     newer = await config_create({"products": []}, owner_discord_user_id="me")
     rows = await configs_list_for_owner("me")
     assert [r["id"] for r in rows] == [newer, older]
+
+
+async def test_query_succeeds_after_server_drops_the_connection(
+    database_url, monkeypatch
+):
+    """A database restart kills pooled connections; the next query must not fail."""
+    monkeypatch.setattr(db, "_session_factory", None)
+    db.init_db(database_url.replace("postgresql://", "postgresql+psycopg_async://", 1))
+
+    async def backend_pid() -> int:
+        async with db.get_session() as session:
+            return await session.scalar(text("SELECT pg_backend_pid()"))
+
+    try:
+        dropped = await backend_pid()
+        with psycopg.connect(database_url, autocommit=True) as conn:
+            conn.execute("SELECT pg_terminate_backend(%s, 5000)", (dropped,))
+
+        assert await backend_pid() != dropped
+    finally:
+        await db.get_session().bind.dispose()
