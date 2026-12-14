@@ -1,3 +1,4 @@
+import ssl
 from unittest.mock import MagicMock, patch
 
 from hotline_prices.config import AppConfig
@@ -23,6 +24,9 @@ def test_send_price_alert_with_auth_logs_in_and_sends():
 
     smtp_cls.assert_called_once_with("mail.example.com", 587, timeout=15)
     smtp_instance.starttls.assert_called_once()
+    context = smtp_instance.starttls.call_args.kwargs["context"]
+    assert context.verify_mode == ssl.CERT_REQUIRED
+    assert context.check_hostname is True
     smtp_instance.login.assert_called_once_with("bot", "secret")
     smtp_instance.send_message.assert_called_once()
 

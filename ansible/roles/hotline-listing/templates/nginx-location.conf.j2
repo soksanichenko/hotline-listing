@@ -51,7 +51,7 @@ location = /logout {
     proxy_set_header X-Forwarded-Proto $scheme;
 }
 
-location ~ ^/[^/]+/(edit|save|delete|claim)$ {
+location ~ ^/[^/]+/(edit|save|delete)$ {
     auth_request /internal/zw-auth;
     auth_request_set $discord_avatar_url $upstream_http_x_discord_avatar_url;
     auth_request_set $discord_user_id $upstream_http_x_discord_user_id;

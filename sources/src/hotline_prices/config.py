@@ -2,9 +2,10 @@
 
 from datetime import date
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import yaml
-from pydantic import BaseModel, model_validator
+from pydantic import BaseModel, field_validator, model_validator
 
 
 class ProductConfig(BaseModel):
@@ -16,6 +17,20 @@ class ProductConfig(BaseModel):
     purchase_price: float | None = None
     purchase_date: date | None = None
     target_price: float | None = None
+
+    @field_validator("url")
+    @classmethod
+    def _only_hotline(cls, url: str) -> str:
+        """Accept only https hotline.ua pages: the server fetches this URL."""
+        parts = urlsplit(url)
+        host = parts.hostname or ""
+        if not (
+            parts.scheme == "https"
+            and (host == "hotline.ua" or host.endswith(".hotline.ua"))
+            and parts.netloc.lower() == host
+        ):
+            raise ValueError("url must be an https://hotline.ua/ product page")
+        return url
 
 
 class AppConfig(BaseModel):

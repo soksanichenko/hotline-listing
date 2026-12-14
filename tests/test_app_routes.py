@@ -5,10 +5,8 @@ from datetime import UTC, datetime, timedelta
 import sqlalchemy
 
 
-def _create_config(client, owner=None, email=None):
-    headers = {}
-    if owner:
-        headers["X-Discord-User-Id"] = owner
+def _create_config(client, owner="u1", email=None):
+    headers = {"X-Discord-User-Id": owner}
     if email:
         headers["X-Discord-Email"] = email
     resp = client.post("/", headers=headers, follow_redirects=False)
@@ -78,6 +76,7 @@ def test_import_invalid_yaml_returns_400(client):
     resp = client.post(
         "/import",
         files={"file": ("cfg.yaml", b"not: valid: yaml: at: all: ][", "text/yaml")},
+        headers={"X-Discord-User-Id": "u1"},
     )
     assert resp.status_code == 400
 
@@ -88,6 +87,7 @@ def test_import_missing_required_field_returns_400(client):
         files={
             "file": ("cfg.yaml", b"products:\n  - title: no url here\n", "text/yaml")
         },
+        headers={"X-Discord-User-Id": "u1"},
     )
     assert resp.status_code == 400
 
@@ -189,7 +189,10 @@ def test_chart_unmatched_slug_still_renders(client, fake_hotline):
 
 
 def test_edit_404_for_unknown_config(client):
-    resp = client.get("/00000000-0000-0000-0000-000000000000/edit")
+    resp = client.get(
+        "/00000000-0000-0000-0000-000000000000/edit",
+        headers={"X-Discord-User-Id": "u1"},
+    )
     assert resp.status_code == 404
 
 
@@ -199,65 +202,16 @@ def test_edit_403_for_non_owner(client):
     assert resp.status_code == 403
 
 
-def test_edit_403_for_owned_config_without_header(client):
+def test_edit_401_for_owned_config_without_header(client):
     config_id = _create_config(client, owner="owner-1")
     resp = client.get(f"/{config_id}/edit")
-    assert resp.status_code == 403
+    assert resp.status_code == 401
 
 
 def test_edit_200_for_owner(client):
     config_id = _create_config(client, owner="owner-1")
     resp = client.get(f"/{config_id}/edit", headers={"X-Discord-User-Id": "owner-1"})
     assert resp.status_code == 200
-
-
-def test_edit_200_and_unclaimed_for_legacy_config(client, database_url):
-    config_id = _create_config(client)  # no owner header -> unowned/legacy
-    resp = client.get(f"/{config_id}/edit", headers={"X-Discord-User-Id": "anyone"})
-    assert resp.status_code == 200
-
-
-# ── claim ────────────────────────────────────────────────────────────────────
-
-
-def test_claim_binds_unowned_config(client, database_url):
-    config_id = _create_config(client)  # legacy/unowned
-
-    resp = client.post(
-        f"/{config_id}/claim",
-        headers={"X-Discord-User-Id": "claimer"},
-        follow_redirects=False,
-    )
-    assert resp.status_code == 303
-    assert resp.headers["location"].endswith("/edit")
-
-    sync_url = database_url.replace("postgresql://", "postgresql+psycopg://", 1)
-    engine = sqlalchemy.create_engine(sync_url)
-    with engine.connect() as conn:
-        owner = conn.execute(
-            sqlalchemy.text("SELECT owner_discord_user_id FROM configs WHERE id = :id"),
-            {"id": config_id},
-        ).scalar_one()
-    engine.dispose()
-    assert owner == "claimer"
-
-
-def test_claim_by_different_user_after_claim_is_403(client):
-    config_id = _create_config(client)  # legacy/unowned
-    client.post(f"/{config_id}/claim", headers={"X-Discord-User-Id": "first"})
-
-    resp = client.post(f"/{config_id}/claim", headers={"X-Discord-User-Id": "second"})
-    assert resp.status_code == 403
-
-
-def test_claim_already_owned_by_same_user_is_noop(client):
-    config_id = _create_config(client, owner="owner-1")
-    resp = client.post(
-        f"/{config_id}/claim",
-        headers={"X-Discord-User-Id": "owner-1"},
-        follow_redirects=False,
-    )
-    assert resp.status_code == 303
 
 
 # ── save ─────────────────────────────────────────────────────────────────────
@@ -330,7 +284,9 @@ def test_save_invalid_product_returns_422(client):
 
 def test_save_404_for_unknown_config(client):
     resp = client.post(
-        "/00000000-0000-0000-0000-000000000000/save", json={"products": []}
+        "/00000000-0000-0000-0000-000000000000/save",
+        json={"products": []},
+        headers={"X-Discord-User-Id": "u1"},
     )
     assert resp.status_code == 404
 
@@ -387,3 +343,67 @@ def test_delete_happy_path(client):
 
     resp = client.get(f"/{config_id}")
     assert resp.status_code == 404
+
+
+# ── identity header and product URL restrictions ─────────────────────────────
+
+
+def test_gated_routes_answer_401_without_user_header(client):
+    config_id = _create_config(client, owner="owner-1")
+    yaml_file = {"file": ("cfg.yaml", b"products: []\n", "text/yaml")}
+    assert client.post("/").status_code == 401
+    assert client.post("/import", files=yaml_file).status_code == 401
+    assert client.post(f"/{config_id}/save", json={"products": []}).status_code == 401
+    assert client.post(f"/{config_id}/delete").status_code == 401
+    assert client.get(f"/{config_id}").status_code == 200  # sharing stays open
+
+
+def test_config_without_owner_is_not_editable_by_anyone(client, database_url):
+    config_id = _create_config(client, owner="owner-1")
+    engine = sqlalchemy.create_engine(
+        database_url.replace("postgresql://", "postgresql+psycopg://")
+    )
+    with engine.begin() as conn:
+        conn.execute(
+            sqlalchemy.text(
+                "UPDATE configs SET owner_discord_user_id = NULL WHERE id = :id"
+            ),
+            {"id": config_id},
+        )
+    engine.dispose()
+    headers = {"X-Discord-User-Id": "someone"}
+    assert client.get(f"/{config_id}/edit", headers=headers).status_code == 403
+    assert client.post(f"/{config_id}/delete", headers=headers).status_code == 403
+
+
+def test_save_rejects_url_outside_hotline(client):
+    config_id = _create_config(client, owner="owner-1")
+    resp = client.post(
+        f"/{config_id}/save",
+        headers={"X-Discord-User-Id": "owner-1"},
+        json={"products": [{"url": "http://redis:6379/"}]},
+    )
+    assert resp.status_code == 422
+
+
+def test_import_rejects_url_outside_hotline(client):
+    resp = client.post(
+        "/import",
+        files={
+            "file": ("cfg.yaml", b"products:\n  - http://127.0.0.1/a\n", "text/yaml")
+        },
+        headers={"X-Discord-User-Id": "u1"},
+        follow_redirects=False,
+    )
+    assert resp.status_code == 400
+
+
+def test_invalid_stored_url_is_skipped_not_fetched(app_module):
+    data = {
+        "products": [
+            {"url": "http://redis:6379/"},
+            {"url": "https://hotline.ua/ua/cat/some-item/"},
+        ]
+    }
+    urls = [p.url for p in app_module._db_to_products(data)]
+    assert urls == ["https://hotline.ua/ua/cat/some-item/"]

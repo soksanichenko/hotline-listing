@@ -16,12 +16,12 @@ from fastapi import FastAPI, HTTPException, Request, UploadFile
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
+from pydantic import ValidationError
 
 from .cache import Cache
 from .client import extract_path, fetch_chart, fetch_offer_prices
 from .config import AppConfig, ProductConfig
 from .db import (
-    config_claim,
     config_create,
     config_delete,
     config_get,
@@ -323,21 +323,33 @@ def _render_ctx(products: list[ProductSummary], request: Request, **extra) -> di
 
 
 def _db_to_products(data: dict) -> list[ProductConfig]:
-    return [ProductConfig(**p) for p in data.get("products", [])]
+    """Products of a stored config; invalid entries are skipped, not fetched."""
+    products = []
+    for item in data.get("products", []):
+        try:
+            products.append(ProductConfig(**item))
+        except ValidationError:
+            logger.warning("Skipping invalid stored product %r", item.get("url"))
+    return products
 
 
-async def _require_owner(config_id: UUID, request: Request) -> bool:
-    """Raise 404 if the config doesn't exist, 403 if it's owned by someone
-    else. Legacy configs created before ownership tracking existed have no
-    owner recorded and remain open to any Discord-authenticated user.
-    Returns True if the config is unowned (claimable).
-    """
+def _require_user(request: Request) -> str:
+    """Return the Discord user id set by the SSO gate, or raise 401."""
+    user_id = request.headers.get("X-Discord-User-Id")
+    if not user_id:
+        raise HTTPException(status_code=401, detail="Discord login required")
+    return user_id
+
+
+async def _require_owner(config_id: UUID, request: Request) -> None:
+    """Raise 401 without a user, 404 if the config doesn't exist, 403 if it
+    isn't owned by that user."""
+    user_id = _require_user(request)
     exists, owner = await config_get_owner(config_id)
     if not exists:
         raise HTTPException(status_code=404, detail="Config not found")
-    if owner is not None and owner != request.headers.get("X-Discord-User-Id"):
+    if owner != user_id:
         raise HTTPException(status_code=403, detail="Not the owner of this config")
-    return owner is None
 
 
 def _products_to_db(products: list[ProductConfig], name: str | None = None) -> dict:
@@ -382,7 +394,7 @@ async def create_config(request: Request) -> RedirectResponse:
     redirect to its editor."""
     config_id = await config_create(
         {"products": []},
-        owner_discord_user_id=request.headers.get("X-Discord-User-Id"),
+        owner_discord_user_id=_require_user(request),
         owner_discord_email=request.headers.get("X-Discord-Email"),
     )
     return RedirectResponse(f"{_ROOT_PATH}/{config_id}/edit", status_code=303)
@@ -392,6 +404,7 @@ async def create_config(request: Request) -> RedirectResponse:
 async def import_yaml(file: UploadFile, request: Request) -> RedirectResponse:
     """Parse an uploaded YAML config and store it as a new config, owned by
     the requesting Discord user."""
+    user_id = _require_user(request)
     raw = await file.read()
     try:
         data = yaml.safe_load(raw)
@@ -406,7 +419,7 @@ async def import_yaml(file: UploadFile, request: Request) -> RedirectResponse:
         raise HTTPException(status_code=400, detail=f"Invalid YAML: {exc}")
     config_id = await config_create(
         _products_to_db(products, name),
-        owner_discord_user_id=request.headers.get("X-Discord-User-Id"),
+        owner_discord_user_id=user_id,
         owner_discord_email=request.headers.get("X-Discord-Email"),
     )
     return RedirectResponse(f"{_ROOT_PATH}/{config_id}/edit", status_code=303)
@@ -494,7 +507,7 @@ async def product_chart(
 
 @app.get("/{config_id}/edit", response_class=HTMLResponse)
 async def edit_form(config_id: UUID, request: Request) -> HTMLResponse:
-    unclaimed = await _require_owner(config_id, request)
+    await _require_owner(config_id, request)
     data = await config_get(config_id)
     if data is None:
         raise HTTPException(status_code=404, detail="Config not found")
@@ -508,23 +521,8 @@ async def edit_form(config_id: UUID, request: Request) -> HTMLResponse:
             "products": products,
             "name": data.get("name"),
             "avatar_url": request.headers.get("X-Discord-Avatar-Url"),
-            "unclaimed": unclaimed,
         },
     )
-
-
-@app.post("/{config_id}/claim")
-async def claim_config(config_id: UUID, request: Request) -> RedirectResponse:
-    """Bind an existing unowned (legacy) config to the requesting Discord
-    user, so it starts showing up in their "my tables" list. No-op if it's
-    already owned by them; 403 if owned by someone else."""
-    await _require_owner(config_id, request)
-    await config_claim(
-        config_id,
-        request.headers.get("X-Discord-User-Id"),
-        owner_discord_email=request.headers.get("X-Discord-Email"),
-    )
-    return RedirectResponse(f"{_ROOT_PATH}/{config_id}/edit", status_code=303)
 
 
 @app.post("/{config_id}/save")
@@ -549,8 +547,7 @@ async def save_config(config_id: UUID, request: Request) -> RedirectResponse:
 
 @app.post("/{config_id}/delete")
 async def delete_config(config_id: UUID, request: Request) -> RedirectResponse:
-    """Delete a config. Owner-only (unowned legacy configs are open to any
-    Discord-authenticated user, same rule as edit/save)."""
+    """Delete a config. Owner-only."""
     await _require_owner(config_id, request)
     await config_delete(config_id)
     return RedirectResponse(f"{_ROOT_PATH}/", status_code=303)

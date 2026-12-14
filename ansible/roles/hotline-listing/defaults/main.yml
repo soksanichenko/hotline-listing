@@ -4,6 +4,17 @@ hotline_listing_image: 'hotline-listing:local'
 hotline_listing_http_port: 8999
 hotline_listing_data_dir: "{{ docker_volumes_directory }}/hotline-listing"
 hotline_listing_nginx_proxy: false
+
+# Hardening: the image runs as this uid (see sources/Dockerfile), needs no
+# Linux capabilities and writes only to /tmp (upload spooling).
+hotline_listing_container_uid: 10001
+hotline_listing_cap_drop:
+  - ALL
+hotline_listing_security_opts:
+  - no-new-privileges:true
+hotline_listing_read_only: true
+hotline_listing_tmpfs:
+  - /tmp:rw,noexec,nosuid,size=64m
 hotline_listing_root_path: ''
 
 # Own subdomain (not a zelgray.work subpath) — set in inventory group_vars,

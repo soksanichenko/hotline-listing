@@ -15,6 +15,11 @@ COPY alembic.ini entrypoint.sh ./
 
 RUN chmod +x entrypoint.sh
 
+# Numeric so the Ansible role can give the mounted config.yaml to this user.
+RUN groupadd --system --gid 10001 app && \
+    useradd --system --uid 10001 --gid 10001 --no-create-home app
+USER 10001
+
 ENV PYTHONUNBUFFERED=1 \
     PYTHONPATH=/app/src
 
