@@ -44,7 +44,7 @@ hotline_listing_service_slug: 'hotline-listing'
 hotline_listing_local_source_dir: "{{ playbook_dir }}/../.."
 
 # Connection strings used in the templated config.yaml mounted into the container.
-hotline_listing_database_url: "postgresql://postgres:{{ postgres_password }}@{{ postgresql_container_name }}:5432/hotline_prices"
+hotline_listing_database_url: "postgresql://hotline-listing:{{ hotline_listing_db_password }}@{{ postgresql_container_name }}:5432/hotline_prices"
 hotline_listing_redis_url: "redis://{{ redis_container_name }}:6379"
 hotline_listing_cache_ttl: 3600
 hotline_listing_city_id: 154
