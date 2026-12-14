@@ -6,7 +6,6 @@ import psycopg
 from hotline_prices import db
 from sqlalchemy import text
 from hotline_prices.db import (
-    config_claim,
     config_create,
     config_delete,
     config_get,
@@ -77,28 +76,6 @@ async def test_delete_removes_row_and_returns_true(db_ready):
 
 async def test_delete_nonexistent_returns_false(db_ready):
     assert await config_delete(uuid.uuid4()) is False
-
-
-async def test_claim_succeeds_on_unowned_config(db_ready):
-    config_id = await config_create({"products": []})
-    assert (
-        await config_claim(config_id, "u1", owner_discord_email="u1@example.com")
-        is True
-    )
-    assert await config_get_owner(config_id) == (True, "u1")
-
-
-async def test_claim_fails_on_already_owned_config(db_ready):
-    config_id = await config_create({"products": []}, owner_discord_user_id="u1")
-    assert await config_claim(config_id, "u2") is False
-    assert await config_get_owner(config_id) == (True, "u1")
-
-
-async def test_two_sequential_claims_first_wins(db_ready):
-    config_id = await config_create({"products": []})
-    assert await config_claim(config_id, "first") is True
-    assert await config_claim(config_id, "second") is False
-    assert await config_get_owner(config_id) == (True, "first")
 
 
 async def test_list_with_owner_email_filters_and_shapes(db_ready):

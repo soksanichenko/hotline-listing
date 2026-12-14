@@ -2,6 +2,7 @@
 
 import logging
 import smtplib
+import ssl
 from email.message import EmailMessage
 
 from .config import AppConfig
@@ -24,7 +25,9 @@ def send_price_alert(
     )
 
     with smtplib.SMTP(config.smtp_host, config.smtp_port, timeout=15) as smtp:
-        smtp.starttls()
+        # Without a context smtplib does not verify the certificate, and the
+        # mailbox password is sent right after.
+        smtp.starttls(context=ssl.create_default_context())
         if config.smtp_username:
             smtp.login(config.smtp_username, config.smtp_password)
         smtp.send_message(msg)

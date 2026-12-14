@@ -80,7 +80,7 @@ async def config_get(config_id: UUID) -> dict | None:
 
 
 async def config_get_owner(config_id: UUID) -> tuple[bool, str | None]:
-    """Return (exists, owner_discord_user_id). owner is None for legacy/unowned rows."""
+    """Return (exists, owner_discord_user_id). owner is None if none was recorded."""
     async with get_session() as session:
         result = await session.execute(
             select(Config.owner_discord_user_id).where(Config.id == config_id)
@@ -116,25 +116,6 @@ async def config_delete(config_id: UUID) -> bool:
     async with get_session() as session:
         result = await session.execute(
             delete(Config).where(Config.id == config_id).returning(Config.id)
-        )
-        await session.commit()
-        return result.scalar_one_or_none() is not None
-
-
-async def config_claim(
-    config_id: UUID, owner_discord_user_id: str, owner_discord_email: str | None = None
-) -> bool:
-    """Set the owner if the row is currently unowned. Returns True if this
-    call claimed it (False if it was already owned, by anyone, by then)."""
-    async with get_session() as session:
-        result = await session.execute(
-            update(Config)
-            .where(Config.id == config_id, Config.owner_discord_user_id.is_(None))
-            .values(
-                owner_discord_user_id=owner_discord_user_id,
-                owner_discord_email=owner_discord_email,
-            )
-            .returning(Config.id)
         )
         await session.commit()
         return result.scalar_one_or_none() is not None

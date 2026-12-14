@@ -76,3 +76,32 @@ def test_product_config_parses_iso_purchase_date():
         url="https://hotline.ua/ua/cat/a/", purchase_date="2026-01-15"
     )
     assert product.purchase_date == date(2026, 1, 15)
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://hotline.ua/ua/cat/item/",
+        "https://www.hotline.ua/ua/cat/item/",
+    ],
+)
+def test_product_url_accepts_hotline(url):
+    assert ProductConfig(url=url).url == url
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://hotline.ua/ua/cat/item/",
+        "https://hotline.ua.example.com/item/",
+        "https://evilhotline.ua/item/",
+        "https://user@hotline.ua/item/",
+        "https://hotline.ua:8080/item/",
+        "https://127.0.0.1/hotline.ua/item/",
+        "file:///etc/passwd",
+        "redis://redis:6379/",
+    ],
+)
+def test_product_url_rejects_everything_else(url):
+    with pytest.raises(ValueError):
+        ProductConfig(url=url)
