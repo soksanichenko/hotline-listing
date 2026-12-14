@@ -17,7 +17,8 @@ redis_container_name: "redis"
 # (and '/', which urlencode keeps) so any character is safe in the URL.
 hotline_listing_redis_url: >-
   redis://:{{ infisical_secrets.secrets['redis-password'] | urlencode | replace('/', '%2F') }}@{{ redis_container_name }}:6379
-postgres_password: "{{ infisical_secrets.secrets['postgres-db-password'] }}"
+# Password of the app's own PostgreSQL user (created by infra's postgresql role).
+hotline_listing_db_password: "{{ infisical_secrets.secrets['hotline-listing-db-password'] }}"
 
 hotline_listing_nginx_proxy: true
 hotline_listing_domain: "hotline-listing.zelgray.work"

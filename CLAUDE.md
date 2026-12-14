@@ -12,7 +12,7 @@ hotline-listing/
 │   ├── ansible.cfg
 │   ├── inventories/zelgray.work/
 │   │   ├── hosts.yml
-│   │   └── group_vars/all.yml      # minimal: docker_network, nginx paths, postgres_password
+│   │   └── group_vars/all.yml      # minimal: docker_network, nginx paths, database password
 │   ├── playbooks/
 │   │   ├── pre_tasks/infisical.yml
 │   │   └── deploy.yml

@@ -26,7 +26,7 @@ Deploys the hotline-listing FastAPI service as a Docker container on the target 
 | `hotline_listing_root_path` | `''` | URL prefix passed to the app as `ROOT_PATH` — empty since the app now owns its subdomain root |
 | `hotline_listing_domain` | `''` | Subdomain the service is served from, e.g. `hotline-listing.zelgray.work` — must also be added to infra's `host_domains` and to `meow-elite-club-portal`'s `meow_elite_club_portal_gated_domains` allowlist |
 | `hotline_listing_local_source_dir` | `{{ playbook_dir }}/../..` | Project root on the Ansible controller (resolved relative to the playbook) |
-| `hotline_listing_database_url` | `postgresql://postgres:{{ postgres_password }}@{{ postgresql_container_name }}:5432/hotline_prices` | PostgreSQL URL written into config.yaml |
+| `hotline_listing_database_url` | `postgresql://hotline-listing:{{ hotline_listing_db_password }}@{{ postgresql_container_name }}:5432/hotline_prices` | PostgreSQL URL written into config.yaml |
 | `hotline_listing_redis_url` | `redis://{{ redis_container_name }}:6379` | Redis URL written into config.yaml |
 | `hotline_listing_cache_ttl` | `3600` | Chart cache TTL in seconds |
 | `hotline_listing_city_id` | `154` | City ID (Kyiv) |
@@ -65,7 +65,7 @@ ansible-playbook -i inventories/zelgray.work playbooks/deploy.yml \
 
 ## Notes
 
-- The PostgreSQL database (`hotline_prices`) is created automatically at container startup via a direct `psycopg` check against the `postgres` maintenance database. Alembic migrations also run automatically on every container start via `entrypoint.sh` — no manual step needed.
+- The PostgreSQL database (`hotline_prices`) and the app's `hotline-listing` user (password: Infisical `hotline-listing-db-password`) are created by the `postgresql` role of `infra`; deploy it first. The app's user cannot create databases. Alembic migrations also run automatically on every container start via `entrypoint.sh` — no manual step needed.
 - The image is built on the **target host** from `sources/` synced by this role. It is not pulled from a registry.
 - `hotline_listing_nginx_proxy` is `false` by default — set it in `group_vars/all.yml` to enable nginx integration.
 - List creation/editing (`/`, `/import`, `/{id}/edit`, `/{id}/save`) is gated behind the Discord SSO gate (`meow-elite-club-portal`, `auth_request` + `/internal/bridge`, see `docs/portal-architecture.md` in `infra`). The read-only per-config dashboard (`/{id}`, `/{id}/chart/...`) is intentionally left open — the UUID is the share link's access token, and gating it would break sharing a dashboard with someone outside the allow-list.
