@@ -86,6 +86,32 @@ async def test_fetch_offer_prices_parses_page_html():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("suffix", ["", "/"])
+async def test_fetch_offer_prices_normalizes_path_before_query(suffix):
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert str(request.url) == "https://hotline.ua/ua/cat/some-slug/?ref=a%2Fb"
+        return httpx.Response(200, text=_OFFERS_HTML)
+
+    url = f"https://hotline.ua/ua/cat/some-slug{suffix}?ref=a%2Fb"
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        assert await fetch_offer_prices(client, url) == [111.0, 222.0]
+
+
+@pytest.mark.asyncio
+async def test_fetch_offer_prices_does_not_follow_redirects():
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.host == "hotline.ua"
+        return httpx.Response(301, headers={"Location": "https://other.example/"})
+
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(handler), follow_redirects=True
+    ) as client:
+        with pytest.raises(httpx.HTTPStatusError) as error:
+            await fetch_offer_prices(client, "https://hotline.ua/ua/cat/some-slug/")
+    assert error.value.response.status_code == 301
+
+
+@pytest.mark.asyncio
 async def test_fetch_offer_prices_raises_on_http_error_status():
     def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(404, text="not found")

@@ -1,6 +1,7 @@
 """Async GraphQL client for hotline.ua."""
 
 import re
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -53,6 +54,12 @@ async def fetch_offer_prices(client: httpx.AsyncClient, url: str) -> list[float]
     query — but the same data is already embedded, unauthenticated, in the
     product page's Nuxt SSR payload. See nuxt_parser.extract_offer_prices.
     """
-    r = await client.get(url, headers={"User-Agent": _BASE_HEADERS["User-Agent"]})
+    # Request the canonical product path directly, without trusting redirect targets.
+    parts = urlsplit(url)
+    if not parts.path.endswith("/"):
+        url = parts._replace(path=parts.path + "/").geturl()
+    r = await client.get(
+        url, headers={"User-Agent": _BASE_HEADERS["User-Agent"]}, follow_redirects=False
+    )
     r.raise_for_status()
     return extract_offer_prices(r.text)
