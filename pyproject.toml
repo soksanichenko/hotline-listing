@@ -3,18 +3,18 @@ name = "hotline-listing"
 version = "0.1.0"
 requires-python = ">=3.12"
 dependencies = [
-    "fastapi==0.168.0",
-    "uvicorn==0.56.0",
+    "fastapi==0.168.3",
+    "uvicorn==0.58.0",
     "httpx==0.29.0",
-    "redis==8.2.0",
-    "pyyaml==6.0.4",
+    "redis==8.2.1",
+    "pyyaml==6.0.5",
     "pydantic==2.14.4",
     "jinja2==3.1.6",
     "sqlalchemy[asyncio]==2.1.10",
     "alembic==1.20.1",
     "psycopg[binary]==3.3.10",
     "apscheduler==3.11.3",
-    "python-multipart==0.0.34",
+    "python-multipart==0.0.37",
 ]
 
 [tool.setuptools.packages.find]
