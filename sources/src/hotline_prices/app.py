@@ -190,16 +190,16 @@ async def _get_ek_data(url: str) -> EkData | None:
     """
     # The same product has a page with and without the /ua/ prefix.
     cache_key = f"hotline:ek:{url.rsplit('/', 1)[-1]}"
-    data = await _cache.get(cache_key)
-    if data is None:
-        try:
+    try:
+        data = await _cache.get(cache_key)
+        if data is None:
             data = await fetch_ek_page(_ek_http, url)
-        except Exception:
-            logger.exception("Failed to fetch ek.ua page %s", url)
-            return None
-        if data["low"] is None and not data["history"]:
-            logger.warning("No prices parsed from ek.ua page %s", url)
-        await _cache.set(cache_key, data)
+            if data["low"] is None and not data["history"]:
+                logger.warning("No prices parsed from ek.ua page %s", url)
+            await _cache.set(cache_key, data)
+    except Exception:
+        logger.exception("Failed to get ek.ua data for %s", url)
+        return None
     return data
 
 

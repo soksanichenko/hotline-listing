@@ -335,3 +335,14 @@ async def test_price_alerts_never_use_ek(client, fake_hotline, app_module, monke
     await app_module._check_price_alerts()
     send_mock.assert_not_called()
     assert _EK_URL not in fake_hotline.requested
+
+
+async def test_cache_failure_with_ek_link_is_an_error_row(
+    client, app_module, monkeypatch
+):
+    async def _raise(*_args, **_kwargs):
+        raise ConnectionError("redis is down")
+
+    monkeypatch.setattr(app_module._cache, "get", _raise)
+    summary = await app_module._get_product(_EK_PRODUCT)
+    assert summary.error == "redis is down"
