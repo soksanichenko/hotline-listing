@@ -1,11 +1,14 @@
 """Application configuration loaded from YAML."""
 
+import re
 from datetime import date
 from pathlib import Path
 from urllib.parse import urlsplit
 
 import yaml
 from pydantic import BaseModel, field_validator, model_validator
+
+_EK_PRODUCT_RE = re.compile(r"https://ek\.ua/(?:ua/)?[^/?#\s]+\.htm")
 
 
 class ProductConfig(BaseModel):
@@ -17,6 +20,7 @@ class ProductConfig(BaseModel):
     purchase_price: float | None = None
     purchase_date: date | None = None
     target_price: float | None = None
+    ek_url: str | None = None
 
     @field_validator("url")
     @classmethod
@@ -31,6 +35,14 @@ class ProductConfig(BaseModel):
         ):
             raise ValueError("url must be an https://hotline.ua/ product page")
         return url
+
+    @field_validator("ek_url")
+    @classmethod
+    def _only_ek(cls, ek_url: str | None) -> str | None:
+        """Accept only ek.ua product pages: the server fetches this URL."""
+        if ek_url is not None and not _EK_PRODUCT_RE.fullmatch(ek_url):
+            raise ValueError("ek_url must be an https://ek.ua/....htm product page")
+        return ek_url
 
 
 class AppConfig(BaseModel):

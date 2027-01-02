@@ -407,3 +407,62 @@ def test_invalid_stored_url_is_skipped_not_fetched(app_module):
     }
     urls = [p.url for p in app_module._db_to_products(data)]
     assert urls == ["https://hotline.ua/ua/cat/some-item/"]
+
+
+# ── ek.ua link ───────────────────────────────────────────────────────────────
+
+_EK_URL = "https://ek.ua/ua/SOME-ITEM.htm"
+
+
+def test_save_persists_ek_url(client):
+    config_id = _create_config(client, owner="u1")
+    headers = {"X-Discord-User-Id": "u1"}
+    resp = client.post(
+        f"/{config_id}/save",
+        headers=headers,
+        json={
+            "products": [
+                {"url": "https://hotline.ua/ua/cat/some-item/", "ek_url": _EK_URL}
+            ]
+        },
+        follow_redirects=False,
+    )
+    assert resp.status_code == 303
+    assert (
+        f'value="{_EK_URL}"' in client.get(f"/{config_id}/edit", headers=headers).text
+    )
+
+
+def test_import_persists_ek_url(client):
+    content = (
+        "products:\n  - url: https://hotline.ua/ua/cat/some-item/\n"
+        f"    ek_url: {_EK_URL}\n"
+    )
+    headers = {"X-Discord-User-Id": "u1"}
+    resp = client.post(
+        "/import",
+        files={"file": ("cfg.yaml", content.encode(), "text/yaml")},
+        headers=headers,
+        follow_redirects=False,
+    )
+    assert (
+        f'value="{_EK_URL}"'
+        in client.get(resp.headers["location"], headers=headers).text
+    )
+
+
+def test_save_rejects_ek_url_outside_ek(client):
+    config_id = _create_config(client, owner="u1")
+    resp = client.post(
+        f"/{config_id}/save",
+        headers={"X-Discord-User-Id": "u1"},
+        json={
+            "products": [
+                {
+                    "url": "https://hotline.ua/ua/cat/some-item/",
+                    "ek_url": "http://redis:6379/",
+                }
+            ]
+        },
+    )
+    assert resp.status_code == 422
