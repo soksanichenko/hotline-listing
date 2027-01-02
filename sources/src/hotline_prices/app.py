@@ -46,6 +46,7 @@ config = AppConfig.from_yaml(Path(os.getenv("CONFIG_PATH", "config.yaml")))
 templates = Jinja2Templates(directory=_ROOT / "templates")
 _cache: Cache | None = None
 _http: httpx.AsyncClient | None = None
+_ek_http: httpx.AsyncClient | None = None
 _scheduler: AsyncIOScheduler | None = None
 
 
@@ -87,11 +88,13 @@ templates.env.globals["static_version"] = os.getenv("STATIC_VERSION", "")
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    global _cache, _http, _scheduler
+    global _cache, _http, _ek_http, _scheduler
     create_db_if_not_exists(config.sync_database_url)
     init_db(config.async_database_url)
     _cache = Cache(config.redis_url, config.cache_ttl)
     _http = httpx.AsyncClient(timeout=15.0)
+    # ek.ua answers HTTP/1.1 requests with a Cloudflare challenge.
+    _ek_http = httpx.AsyncClient(timeout=15.0, http2=True)
     _scheduler = AsyncIOScheduler()
     _scheduler.add_job(
         _check_price_alerts, "interval", seconds=config.price_check_interval
@@ -101,6 +104,7 @@ async def lifespan(_: FastAPI):
     _scheduler.shutdown()
     await _cache.close()
     await _http.aclose()
+    await _ek_http.aclose()
 
 
 app = FastAPI(lifespan=lifespan)
@@ -189,7 +193,7 @@ async def _get_ek_data(url: str) -> EkData | None:
     data = await _cache.get(cache_key)
     if data is None:
         try:
-            data = await fetch_ek_page(_http, url)
+            data = await fetch_ek_page(_ek_http, url)
         except Exception:
             logger.exception("Failed to fetch ek.ua page %s", url)
             return None

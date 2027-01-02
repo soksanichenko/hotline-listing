@@ -2,6 +2,7 @@
 
 from datetime import UTC, datetime, timedelta
 
+import httpx
 import pytest
 
 
@@ -145,3 +146,22 @@ def test_growth_down(app_module):
 )
 def test_growth_unknown(app_module, series):
     assert app_module._growth(series) is None
+
+
+def test_only_ek_client_uses_http2(app_module, fake_redis, monkeypatch):
+    """ek.ua challenges HTTP/1.1 clients; hotline.ua requests stay as they were."""
+    from fastapi.testclient import TestClient
+
+    real_async_client = httpx.AsyncClient
+    created = {}
+
+    def create(**kwargs):
+        # A real client: http2=True fails here if the h2 package is missing.
+        instance = real_async_client(**kwargs)
+        created[id(instance)] = kwargs.get("http2", False)
+        return instance
+
+    monkeypatch.setattr("hotline_prices.app.httpx.AsyncClient", create)
+    with TestClient(app_module.app):
+        assert created[id(app_module._ek_http)] is True
+        assert created[id(app_module._http)] is False
