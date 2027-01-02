@@ -122,6 +122,15 @@ def _normalize_series(series: list) -> list:
     return [[_parse_hotline_date(ts), price] for ts, price in series]
 
 
+def _growth(series: list) -> dict | None:
+    """Return the change from the first to the last [ISO date, price] point, in
+    percent, or None when there is nothing to compare."""
+    if len(series) < 2 or not series[0][1]:
+        return None
+    since, first = series[0]
+    return {"pct": (series[-1][1] / first - 1) * 100, "since": since}
+
+
 def _slug_to_title(path: str) -> str:
     return path.replace("-", " ").title()
 
@@ -533,6 +542,9 @@ async def product_chart(
     )
     title = matched.title if matched and matched.title else _slug_to_title(product_slug)
     hotline_url = matched.url if matched else None
+    ek_url = matched.ek_url if matched else None
+    ek_data = await _get_ek_data(ek_url) if ek_url else None
+    ek_series = ek_data["history"] if ek_data else []
 
     chart_key = f"hotline:chart:{product_slug}"
     try:
@@ -542,10 +554,13 @@ async def product_chart(
             await _cache.set(chart_key, chart)
     except Exception as exc:
         logger.exception("Failed to fetch chart data for %s", product_slug)
-        raise HTTPException(
-            status_code=502, detail=f"Failed to fetch chart data: {exc}"
-        )
+        if not ek_series:
+            raise HTTPException(
+                status_code=502, detail=f"Failed to fetch chart data: {exc}"
+            )
+        chart = {}
 
+    uah_series = _normalize_series(chart.get("priceUAH", []))
     return templates.TemplateResponse(
         request,
         "chart.html",
@@ -554,7 +569,11 @@ async def product_chart(
             "config_id": config_id,
             "title": title,
             "hotline_url": hotline_url,
-            "uah_series": _normalize_series(chart.get("priceUAH", [])),
+            "ek_url": ek_url,
+            "uah_series": uah_series,
+            "ek_series": ek_series,
+            "hotline_growth": _growth(uah_series),
+            "ek_growth": _growth(ek_series),
             "usd_series": _normalize_series(chart.get("priceUSD", [])),
             "qty_series": chart.get("quantity", []),
         },

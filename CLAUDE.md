@@ -43,6 +43,7 @@ hotline-listing/
     │       ├── client.py           # hotline.ua GraphQL client (getChart) + offer-page scraping
     │       ├── config.py           # AppConfig + ProductConfig (Pydantic BaseModel)
     │       ├── db.py               # SQLAlchemy async CRUD + create_db_if_not_exists
+    │       ├── ek_parser.py        # parses ek.ua product pages (JSON-LD prices + chart history)
     │       ├── models.py           # ProductSummary dataclass (computed properties)
     │       ├── models_db.py        # SQLAlchemy ORM: Base, Config
     │       ├── notifications.py    # SMTP price-target alert emails
@@ -91,7 +92,7 @@ Loaded from `config.yaml` via `AppConfig.from_yaml()`. All have defaults.
 
 `async_database_url` property replaces `postgresql://` → `postgresql+psycopg_async://` for SQLAlchemy async engine.
 
-`ProductConfig` also has an optional `target_price` (float) — see **Price-target email alerts** below.
+`ProductConfig` also has an optional `target_price` (float) — see **Price-target email alerts** below — and an optional `ek_url` — see **ek.ua as a second source** below.
 
 ## DB model
 
@@ -100,7 +101,7 @@ Table `configs` (PostgreSQL, managed by Alembic):
 | Column | Type | Notes |
 |--------|------|-------|
 | `id` | UUID PK | `gen_random_uuid()` — also the user's URL token |
-| `data` | JSONB | `{"products": [{url, title?, count, purchase_price?, purchase_date?, target_price?}], "name"?}` — `name` is the user-set list name (optional, shown on the dashboard/landing page) |
+| `data` | JSONB | `{"products": [{url, title?, count, purchase_price?, purchase_date?, target_price?, ek_url?}], "name"?}` — `name` is the user-set list name (optional, shown on the dashboard/landing page) |
 | `owner_discord_user_id` | text, nullable, indexed | Discord user ID that created the config; a row without one is not editable by anyone |
 | `owner_discord_email` | text, nullable | Verified Discord email of the owner, captured from `X-Discord-Email` on create/save; used as the price-alert notification address |
 | `alert_state` | JSONB | Per-product price-alert armed/notified state, keyed by product `url`; managed only by the background alert job, never by `/save` — see **Price-target email alerts** |
@@ -139,6 +140,8 @@ Table `configs` (PostgreSQL, managed by Alembic):
 **hotline.ua API** — uses the undocumented GraphQL endpoint at `https://hotline.ua/svc/frontend-api/graphql`, operation `getChart`. This requires no authentication. The `byPathQueryProduct` operation does require auth and is not used. `getChart` returns several distinct price series, not one: `priceUAH`/`priceUSD` (used for the dashboard's displayed price, the chart, and totals — appears to be an average/typical price across sellers, not the cheapest) and `minPriceUAH` (the actual lowest current seller offer, used only for price-target alert comparisons — see **Price-target email alerts** above). The two can differ by a meaningful margin and move independently; don't assume a stalled `priceUAH` means stale data before checking whether `minPriceUAH` already moved.
 
 **Stale chart detection** — hotline.ua sometimes keeps `quantity` (seller count) updating daily for a product while its `priceUAH`/`minPriceUAH` series silently stop moving for weeks/months (observed: Samsung 980 PRO SSD frozen at 04.06.2026 with today's `quantity` still fresh). `_get_product()` in `app.py` checks the last `priceUAH` point's date via `_chart_stale_since()`; if it's more than `_STALE_CHART_DAYS` (3) days old, it now falls back to `_get_offer_prices()` (see **Per-seller offer scraping**) — if that returns real offers, the dashboard shows `price_uah = median(offer_prices)` (a "typical price" in the spirit of `priceUAH`, but robust to a single outlier seller — mean was used before and a lone overpriced offer could skew it by hundreds of UAH), `min_price_uah = min(offer_prices)`, and `quantity = len(offer_prices)`, instead of an error badge; only if the scrape also comes back empty does it fall through to the original `error` badge behavior — except `price_uah` still gets the last known (stale) chart price in that case too (everything else stays zeroed), so `ProductSummary.price_diff`/`total_diff` (vs. purchase price) aren't blanked out just because the price itself is too old to trust for display; the dashboard template still hides the price/min-price/total cells for any row with `error` set, showing only the diff. `_check_price_alerts()` doesn't go through `_get_product()`/this fallback at all — it calls `_get_offer_prices()` directly for every priced product regardless of chart staleness, and always compares against `min(offer_prices)` (see **Price-target email alerts**), not the median — a target-price hit should fire on the cheapest available offer, not a blended one.
+
+**ek.ua as a second source** — a product can have an optional `ek_url` (only `https://ek.ua/[ua/]<PRODUCT>.htm`, since the server fetches it). `_get_ek_data()` in `app.py` fetches the page, `ek_parser.parse_ek_page()` reads the current low/high price and offer count from JSON-LD and the weekly average prices from the `EKCharts.init(...)` data (no JavaScript is executed), and the result is cached under `hotline:ek:{page}` for `cache_ttl`. It is used in two places. (1) The chart page draws it as a second line, or alone if hotline.ua fails. (2) `_get_product()` falls back to it after a fresh chart and after hotline.ua seller offers, and also when the chart request fails: `price_uah` is the latest weekly average limited to the current low-high range (ignored if older than `_STALE_EK_DAYS`, 14), `min_price_uah` is the current low. Price alerts never use it. Two traps in the data: when ek.ua has no early history it fills the start of the series with copies of the latest point (dropped by the parser, otherwise growth reads as 0%), and its timestamps are midnight in Kyiv, i.e. the previous day in UTC.
 
 **DB auto-creation** — `create_db_if_not_exists(sync_url)` (plain `psycopg`, checking `pg_database` and issuing `CREATE DATABASE` against the `postgres` maintenance database — no `sqlalchemy_utils` dependency) is called in the FastAPI lifespan before `init_db`. Tables are managed exclusively by Alembic — run `alembic upgrade head` manually after first deploy.
 
@@ -191,7 +194,7 @@ Requires Docker — `tests/test_db.py` and every test using the `client`/`db_rea
 
 `tests/conftest.py` writes its own temp `config.yaml` pointing at the ephemeral DB and sets `CONFIG_PATH` before `hotline_prices.app` is first imported — that module reads `config.yaml` at import time with no env-var override (see **config.yaml resolution** below), so test files must never import `hotline_prices.app` at module top level; only through the `app_module`/`client` fixtures (see the module docstring in `conftest.py`).
 
-Test files roughly mirror `sources/src/hotline_prices/*.py` one-to-one (`test_nuxt_parser.py`, `test_client.py`, `test_config.py`, `test_models.py`, `test_cache.py`, `test_db.py`, `test_notifications.py`, `test_app_helpers.py`, `test_app_pricing.py`, `test_app_routes.py`), plus `tests/fixtures/` holding a real captured hotline.ua page for `nuxt_parser` regression testing.
+Test files roughly mirror `sources/src/hotline_prices/*.py` one-to-one (`test_nuxt_parser.py`, `test_ek_parser.py`, `test_client.py`, `test_config.py`, `test_models.py`, `test_cache.py`, `test_db.py`, `test_notifications.py`, `test_app_helpers.py`, `test_app_pricing.py`, `test_app_routes.py`), plus `tests/fixtures/` holding real captured hotline.ua and ek.ua pages for parser regression testing.
 
 ## Deployment (Ansible)
 

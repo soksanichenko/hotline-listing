@@ -49,6 +49,7 @@ const i18n = {
         save_error:           'Помилка збереження: ',
         // chart
         back:             'Назад',
+        growth_since:     'з',
     },
     en: {
         edit:                'Edit',
@@ -85,6 +86,7 @@ const i18n = {
         export_yaml:          'Download YAML',
         copy_url:             'Copy',
         back:                 'Back',
+        growth_since:         'since',
         label_url:            'Product URL on Hotline',
         label_ek_url:         'URL on ek.ua (optional)',
         label_title:          'Name (optional)',
@@ -132,6 +134,7 @@ const i18n = {
         export_yaml:          'Скачать YAML',
         copy_url:             'Скопировать',
         back:                 'Назад',
+        growth_since:         'с',
         label_url:            'URL товара на Hotline',
         label_ek_url:         'URL на ek.ua (необязательно)',
         label_title:          'Название (необязательно)',

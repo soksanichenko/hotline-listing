@@ -2,6 +2,8 @@
 
 from datetime import UTC, datetime, timedelta
 
+import pytest
+
 
 def test_parse_hotline_date_valid(app_module):
     assert app_module._parse_hotline_date("27.09.2026") == "2026-09-27"
@@ -124,3 +126,22 @@ def test_products_to_db_includes_name_only_when_set(app_module):
     assert "name" not in app_module._products_to_db([], name=None)
     assert "name" not in app_module._products_to_db([], name="")
     assert app_module._products_to_db([], name="Laptops")["name"] == "Laptops"
+
+
+def test_growth_up(app_module):
+    growth = app_module._growth([["2024-01-01", 4650], ["2027-01-02", 11917]])
+    assert growth["since"] == "2024-01-01"
+    assert round(growth["pct"]) == 156
+
+
+def test_growth_down(app_module):
+    growth = app_module._growth([["2026-01-01", 200], ["2026-02-01", 150]])
+    assert growth["pct"] == -25
+
+
+@pytest.mark.parametrize(
+    "series",
+    [[], [["2026-01-01", 100]], [["2026-01-01", 0], ["2026-02-01", 100]]],
+)
+def test_growth_unknown(app_module, series):
+    assert app_module._growth(series) is None

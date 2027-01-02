@@ -496,3 +496,67 @@ def test_dashboard_labels_ek_price_and_counts_it_in_totals(client, fake_hotline)
     assert "row-error" not in body
     for amount in (24000, 20000, 4000):  # total, purchase total, change
         assert f"{amount:,} ₴".replace(",", "\xa0") in footer
+
+
+_GRAPHQL_URL = "https://hotline.ua/svc/frontend-api/graphql"
+_EK_POINTS = [("2025-01-06", 5000), ("2026-12-28", 12500)]  # +150%
+
+
+def _set_hotline_history(fake_hotline) -> None:
+    fake_hotline.set_chart(
+        "some-item",
+        {
+            "priceUAH": [["01.01.2024", 4000], ["02.01.2027", 12000]],  # +200%
+            "priceUSD": [["01.01.2024", 100], ["02.01.2027", 280]],
+            "quantity": [],
+        },
+    )
+
+
+def test_chart_shows_both_sources_and_growth(client, fake_hotline):
+    _set_hotline_history(fake_hotline)
+    fake_hotline.set_ek_page(_EK_URL, 11000, 13000, _EK_POINTS)
+    config_id = _save_item(client, ek_url=_EK_URL)
+    page = client.get(f"/{config_id}/chart/some-item").text
+    assert '[["2025-01-06", 5000.0], ["2026-12-28", 12500.0]]' in page
+    assert f'href="{_EK_URL}"' in page
+    assert "+200%" in page
+    assert "01.01.2024" in page
+    assert "+150%" in page
+    assert "06.01.2025" in page
+
+
+def test_chart_without_ek_link(client, fake_hotline):
+    _set_hotline_history(fake_hotline)
+    config_id = _save_item(client)
+    page = client.get(f"/{config_id}/chart/some-item").text
+    assert "+200%" in page
+    assert "const ekSeries = [];" in page
+    assert not [u for u in fake_hotline.requested if "ek.ua" in u]
+
+
+def test_chart_with_ek_blocked_shows_hotline_only(client, fake_hotline):
+    _set_hotline_history(fake_hotline)
+    fake_hotline.set_status(_EK_URL, 403)
+    config_id = _save_item(client, ek_url=_EK_URL)
+    resp = client.get(f"/{config_id}/chart/some-item")
+    assert resp.status_code == 200
+    assert "+200%" in resp.text
+    assert "const ekSeries = [];" in resp.text
+
+
+def test_chart_with_hotline_down_shows_ek_only(client, fake_hotline):
+    fake_hotline.set_status(_GRAPHQL_URL, 500)
+    fake_hotline.set_ek_page(_EK_URL, None, None, _EK_POINTS)
+    config_id = _save_item(client, ek_url=_EK_URL)
+    resp = client.get(f"/{config_id}/chart/some-item")
+    assert resp.status_code == 200
+    assert "+150%" in resp.text
+    assert "const uahSeries = [];" in resp.text
+
+
+def test_chart_with_both_sources_down_is_502(client, fake_hotline):
+    fake_hotline.set_status(_GRAPHQL_URL, 500)
+    fake_hotline.set_status(_EK_URL, 403)
+    config_id = _save_item(client, ek_url=_EK_URL)
+    assert client.get(f"/{config_id}/chart/some-item").status_code == 502
