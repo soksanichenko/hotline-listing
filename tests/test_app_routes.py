@@ -466,3 +466,33 @@ def test_save_rejects_ek_url_outside_ek(client):
         },
     )
     assert resp.status_code == 422
+
+
+def _save_item(client, **fields) -> str:
+    """Create a config with one product and return its id."""
+    config_id = _create_config(client, owner="u1")
+    resp = client.post(
+        f"/{config_id}/save",
+        headers={"X-Discord-User-Id": "u1"},
+        json={"products": [{"url": "https://hotline.ua/ua/cat/some-item/", **fields}]},
+        follow_redirects=False,
+    )
+    assert resp.status_code == 303
+    return config_id
+
+
+def test_dashboard_labels_ek_price_and_counts_it_in_totals(client, fake_hotline):
+    old = (datetime.now(UTC) - timedelta(days=10)).strftime("%d.%m.%Y")
+    week_ago = (datetime.now(UTC) - timedelta(days=7)).date().isoformat()
+    fake_hotline.set_chart(
+        "some-item", {"priceUAH": [[old, 999]], "priceUSD": [], "quantity": []}
+    )
+    fake_hotline.set_ek_page(_EK_URL, 11000, 13000, [(week_ago, 12000)])
+    config_id = _save_item(client, ek_url=_EK_URL, count=2, purchase_price=10000)
+
+    page = client.get(f"/{config_id}").text
+    body, footer = page.split("<tfoot>")
+    assert f'class="source-label" href="{_EK_URL}"' in body
+    assert "row-error" not in body
+    for amount in (24000, 20000, 4000):  # total, purchase total, change
+        assert f"{amount:,} ₴".replace(",", "\xa0") in footer

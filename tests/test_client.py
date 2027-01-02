@@ -2,7 +2,12 @@
 
 import httpx
 import pytest
-from hotline_prices.client import extract_path, fetch_chart, fetch_offer_prices
+from hotline_prices.client import (
+    extract_path,
+    fetch_chart,
+    fetch_ek_page,
+    fetch_offer_prices,
+)
 
 
 @pytest.mark.parametrize(
@@ -119,3 +124,27 @@ async def test_fetch_offer_prices_raises_on_http_error_status():
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
         with pytest.raises(httpx.HTTPStatusError):
             await fetch_offer_prices(client, "https://hotline.ua/ua/cat/some-slug/")
+
+
+@pytest.mark.asyncio
+async def test_fetch_chart_raises_when_hotline_does_not_know_the_product():
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"data": {"chart": None}})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        with pytest.raises(ValueError):
+            await fetch_chart(client, "no-such-slug")
+
+
+@pytest.mark.asyncio
+async def test_fetch_ek_page_does_not_follow_redirects():
+    seen = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(str(request.url))
+        return httpx.Response(302, headers={"location": "http://redis:6379/"})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        with pytest.raises(httpx.HTTPStatusError):
+            await fetch_ek_page(client, "https://ek.ua/A.htm")
+    assert seen == ["https://ek.ua/A.htm"]

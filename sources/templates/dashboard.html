@@ -67,6 +67,7 @@
             </td>
             <td class="col-num">
               {% if not p.error %}<span class="price">{{ p.price_uah | uah }}</span>{% else %}—{% endif %}
+              {% if p.ek_price_url %}<a class="source-label" href="{{ p.ek_price_url }}" target="_blank" rel="noopener">ek.ua</a>{% endif %}
             </td>
             <td class="col-num">
               {% if not p.error %}{{ p.min_price_uah | uah }}{% else %}—{% endif %}

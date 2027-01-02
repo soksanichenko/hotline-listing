@@ -5,7 +5,7 @@ import logging
 import os
 import statistics
 from contextlib import asynccontextmanager
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 from uuid import UUID
 
@@ -19,7 +19,7 @@ from fastapi.templating import Jinja2Templates
 from pydantic import ValidationError
 
 from .cache import Cache
-from .client import extract_path, fetch_chart, fetch_offer_prices
+from .client import extract_path, fetch_chart, fetch_ek_page, fetch_offer_prices
 from .config import AppConfig, ProductConfig
 from .db import (
     config_create,
@@ -33,6 +33,7 @@ from .db import (
     create_db_if_not_exists,
     init_db,
 )
+from .ek_parser import EkData
 from .models import ProductSummary
 from .notifications import send_price_alert
 
@@ -127,6 +128,7 @@ def _slug_to_title(path: str) -> str:
 
 _STALE_CHART_DAYS = 3
 _OFFER_PRICES_TTL = 1800
+_STALE_EK_DAYS = 14
 
 
 def _chart_stale_since(uah_series: list) -> str | None:
@@ -168,6 +170,57 @@ async def _get_offer_prices(path: str, url: str) -> list[float]:
     return prices
 
 
+async def _get_ek_data(url: str) -> EkData | None:
+    """Return prices and history from an ek.ua product page, cached for cache_ttl.
+
+    None means the page could not be fetched; callers go on without ek.ua.
+    """
+    # The same product has a page with and without the /ua/ prefix.
+    cache_key = f"hotline:ek:{url.rsplit('/', 1)[-1]}"
+    data = await _cache.get(cache_key)
+    if data is None:
+        try:
+            data = await fetch_ek_page(_http, url)
+        except Exception:
+            logger.exception("Failed to fetch ek.ua page %s", url)
+            return None
+        if data["low"] is None and not data["history"]:
+            logger.warning("No prices parsed from ek.ua page %s", url)
+        await _cache.set(cache_key, data)
+    return data
+
+
+async def _get_ek_summary(
+    product: ProductConfig, price_history_uah: list[float]
+) -> ProductSummary | None:
+    """Build a summary from ek.ua, or None if it has no fresh price either."""
+    if not product.ek_url:
+        return None
+    data = await _get_ek_data(product.ek_url)
+    if not data or data["low"] is None or not data["history"]:
+        return None
+    last_date, avg = data["history"][-1]
+    age = datetime.now(UTC).date() - date.fromisoformat(last_date)
+    if age.days > _STALE_EK_DAYS:
+        return None
+    path = extract_path(product.url)
+    return ProductSummary(
+        path=path,
+        title=product.title or _slug_to_title(path),
+        hotline_url=product.url,
+        # The average is up to a week old, so keep it within current offers.
+        price_uah=min(max(avg, data["low"]), data["high"]),
+        price_usd=0,
+        quantity=data["count"],
+        min_price_uah=data["low"],
+        count=product.count,
+        purchase_price=product.purchase_price,
+        purchase_date=product.purchase_date,
+        price_history_uah=price_history_uah,
+        ek_price_url=product.ek_url,
+    )
+
+
 async def _get_product(product: ProductConfig) -> ProductSummary:
     path = extract_path(product.url)
     chart_key = f"hotline:chart:{path}"
@@ -179,6 +232,8 @@ async def _get_product(product: ProductConfig) -> ProductSummary:
             await _cache.set(chart_key, chart)
     except Exception as exc:
         logger.exception("Failed to fetch chart for %s", path)
+        if ek_summary := await _get_ek_summary(product, []):
+            return ek_summary
         return ProductSummary(
             path=path,
             title=product.title or _slug_to_title(path),
@@ -214,6 +269,10 @@ async def _get_product(product: ProductConfig) -> ProductSummary:
                 purchase_date=product.purchase_date,
                 price_history_uah=[p for _, p in uah_series[-60:]],
             )
+        if ek_summary := await _get_ek_summary(
+            product, [p for _, p in uah_series[-60:]]
+        ):
+            return ek_summary
         return ProductSummary(
             path=path,
             title=product.title or _slug_to_title(path),

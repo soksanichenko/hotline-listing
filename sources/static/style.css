@@ -218,6 +218,14 @@ tbody tr:hover td { background: rgba(79, 142, 247, 0.05); }
     color: var(--text-muted);
 }
 
+.source-label {
+    display: block;
+    font-size: 0.72rem;
+    color: var(--text-muted);
+}
+
+.source-label:hover { color: var(--accent); }
+
 .qty { color: var(--text-muted); }
 
 /* ── Sparkline ───────────────────────────────────────────────────────────── */
