@@ -2,6 +2,9 @@
 
 from datetime import UTC, datetime, timedelta
 
+import httpx
+import pytest
+
 
 def test_parse_hotline_date_valid(app_module):
     assert app_module._parse_hotline_date("27.09.2026") == "2026-09-27"
@@ -124,3 +127,41 @@ def test_products_to_db_includes_name_only_when_set(app_module):
     assert "name" not in app_module._products_to_db([], name=None)
     assert "name" not in app_module._products_to_db([], name="")
     assert app_module._products_to_db([], name="Laptops")["name"] == "Laptops"
+
+
+def test_growth_up(app_module):
+    growth = app_module._growth([["2024-01-01", 4650], ["2027-01-02", 11917]])
+    assert growth["since"] == "2024-01-01"
+    assert round(growth["pct"]) == 156
+
+
+def test_growth_down(app_module):
+    growth = app_module._growth([["2026-01-01", 200], ["2026-02-01", 150]])
+    assert growth["pct"] == -25
+
+
+@pytest.mark.parametrize(
+    "series",
+    [[], [["2026-01-01", 100]], [["2026-01-01", 0], ["2026-02-01", 100]]],
+)
+def test_growth_unknown(app_module, series):
+    assert app_module._growth(series) is None
+
+
+def test_only_ek_client_uses_http2(app_module, fake_redis, monkeypatch):
+    """ek.ua challenges HTTP/1.1 clients; hotline.ua requests stay as they were."""
+    from fastapi.testclient import TestClient
+
+    real_async_client = httpx.AsyncClient
+    created = {}
+
+    def create(**kwargs):
+        # A real client: http2=True fails here if the h2 package is missing.
+        instance = real_async_client(**kwargs)
+        created[id(instance)] = kwargs.get("http2", False)
+        return instance
+
+    monkeypatch.setattr("hotline_prices.app.httpx.AsyncClient", create)
+    with TestClient(app_module.app):
+        assert created[id(app_module._ek_http)] is True
+        assert created[id(app_module._http)] is False

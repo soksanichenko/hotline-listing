@@ -53,6 +53,10 @@
             <label data-i18n="label_url">URL товару на Hotline</label>
             <input type="url" name="url" value="{{ p.url }}" placeholder="https://hotline.ua/ua/...">
           </div>
+          <div class="field field-url">
+            <label data-i18n="label_ek_url">URL на ek.ua (опціонально)</label>
+            <input type="url" name="ek_url" value="{{ p.ek_url or '' }}" placeholder="https://ek.ua/ua/....htm">
+          </div>
           <div class="field field-title">
             <label data-i18n="label_title">Назва (опціонально)</label>
             <input type="text" name="title" value="{{ p.title or '' }}" placeholder="Назва товару" data-i18n-placeholder="placeholder_title">
@@ -114,6 +118,10 @@ const EMPTY_ROW = `
       <label data-i18n="label_url">URL товару на Hotline</label>
       <input type="url" name="url" value="" placeholder="https://hotline.ua/ua/...">
     </div>
+    <div class="field field-url">
+      <label data-i18n="label_ek_url">URL на ek.ua (опціонально)</label>
+      <input type="url" name="ek_url" value="" placeholder="https://ek.ua/ua/....htm">
+    </div>
     <div class="field field-title">
       <label data-i18n="label_title">Назва (опціонально)</label>
       <input type="text" name="title" value="" placeholder="Назва товару" data-i18n-placeholder="placeholder_title">
@@ -155,6 +163,7 @@ function collectProducts() {
     if (v('purchase_price')) product.purchase_price = parseFloat(v('purchase_price'));
     if (v('purchase_date'))  product.purchase_date  = v('purchase_date');
     if (v('target_price'))   product.target_price   = parseFloat(v('target_price'));
+    if (v('ek_url'))         product.ek_url         = v('ek_url');
     return product;
   }).filter(p => p.url);
 }
@@ -186,6 +195,7 @@ function toYaml(products) {
     if (p.purchase_price != null) out += `    purchase_price: ${p.purchase_price}\n`;
     if (p.purchase_date)          out += `    purchase_date: ${p.purchase_date}\n`;
     if (p.target_price != null)   out += `    target_price: ${p.target_price}\n`;
+    if (p.ek_url)                 out += `    ek_url: ${p.ek_url}\n`;
   }
   return out;
 }

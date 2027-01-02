@@ -105,3 +105,35 @@ def test_product_url_accepts_hotline(url):
 def test_product_url_rejects_everything_else(url):
     with pytest.raises(ValueError):
         ProductConfig(url=url)
+
+
+@pytest.mark.parametrize(
+    "ek_url",
+    [
+        None,
+        "https://ek.ua/SAMSUNG-MZ-V8P1T0BW.htm",
+        "https://ek.ua/ua/SAMSUNG-MZ-V8P1T0BW.htm",
+    ],
+)
+def test_ek_url_accepts_product_pages(ek_url):
+    product = ProductConfig(url="https://hotline.ua/ua/cat/a/", ek_url=ek_url)
+    assert product.ek_url == ek_url
+
+
+@pytest.mark.parametrize(
+    "ek_url",
+    [
+        "http://ek.ua/A.htm",
+        "https://ek.ua.example.com/A.htm",
+        "https://user@ek.ua/A.htm",
+        "https://ek.ua:8080/A.htm",
+        "https://ek.ua/ua/prices/a/",
+        "https://ek.ua/ek-list.php?search_=a",
+        "https://ek.ua/A.htm?x=1",
+        "https://ek.ua/A.htm\n",
+        "https://hotline.ua/ua/cat/a/",
+    ],
+)
+def test_ek_url_rejects_everything_else(ek_url):
+    with pytest.raises(ValueError):
+        ProductConfig(url="https://hotline.ua/ua/cat/a/", ek_url=ek_url)

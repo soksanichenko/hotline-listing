@@ -17,6 +17,7 @@ and CONFIG_PATH must be set, before app.py is first imported. Do not import
 
 import json
 from collections.abc import Iterator
+from datetime import UTC, datetime
 from importlib import import_module
 
 import fakeredis
@@ -134,6 +135,8 @@ class FakeHotline:
     def __init__(self) -> None:
         self._charts: dict[str, dict] = {}
         self._pages: dict[str, str] = {}
+        self._statuses: dict[str, int] = {}
+        self.requested: list[str] = []
 
     def set_chart(self, path: str, payload: dict) -> None:
         self._charts[path] = payload
@@ -141,7 +144,45 @@ class FakeHotline:
     def set_page_html(self, url: str, html: str) -> None:
         self._pages[url] = html
 
+    def set_status(self, url: str, code: int) -> None:
+        """Answer requests to url with an error status."""
+        self._statuses[url] = code
+
+    def set_ek_page(
+        self,
+        url: str,
+        low: float | None,
+        high: float | None,
+        points: list[tuple[str, float]],
+    ) -> None:
+        """Register an ek.ua page; points are (ISO date, average price)."""
+        offers = {
+            "@type": "AggregateOffer",
+            "lowPrice": low,
+            "highPrice": high,
+            "offerCount": 4,
+        }
+        ld = json.dumps({"offers": offers}) if low is not None else "{}"
+        data = [
+            {
+                "date": int(datetime.fromisoformat(d).replace(tzinfo=UTC).timestamp())
+                * 1000,
+                "min": str(avg - 1),
+                "max": str(avg + 1),
+                "avg": str(avg),
+            }
+            for d, avg in points
+        ]
+        chart = json.dumps({"data": data}, separators=(",", ":"))
+        self._pages[url] = (
+            f'<script type="application/ld+json">{ld}</script>'
+            f"<script>EKCharts.init('x', {chart});</script>"
+        )
+
     def handler(self, request: httpx.Request) -> httpx.Response:
+        self.requested.append(str(request.url))
+        if code := self._statuses.get(str(request.url)):
+            return httpx.Response(code, text="Just a moment...")
         if str(request.url) == _GRAPHQL_URL:
             body = json.loads(request.content)
             path = body["variables"]["path"]

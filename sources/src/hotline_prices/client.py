@@ -1,10 +1,11 @@
-"""Async GraphQL client for hotline.ua."""
+"""Async client for hotline.ua (GraphQL and product pages) and ek.ua pages."""
 
 import re
 from urllib.parse import urlsplit
 
 import httpx
 
+from .ek_parser import EkData, parse_ek_page
 from .nuxt_parser import extract_offer_prices
 
 _GRAPHQL_URL = "https://hotline.ua/svc/frontend-api/graphql"
@@ -43,7 +44,10 @@ async def fetch_chart(client: httpx.AsyncClient, path: str) -> dict:
     body = r.json()
     if errors := body.get("errors"):
         raise ValueError(errors)
-    return body["data"]["chart"]
+    chart = body["data"]["chart"]
+    if chart is None:
+        raise ValueError(f"hotline.ua has no chart for {path}")
+    return chart
 
 
 async def fetch_offer_prices(client: httpx.AsyncClient, url: str) -> list[float]:
@@ -63,3 +67,12 @@ async def fetch_offer_prices(client: httpx.AsyncClient, url: str) -> list[float]
     )
     r.raise_for_status()
     return extract_offer_prices(r.text)
+
+
+async def fetch_ek_page(client: httpx.AsyncClient, url: str) -> EkData:
+    """Return current prices and weekly price history from an ek.ua product page."""
+    r = await client.get(
+        url, headers={"User-Agent": _BASE_HEADERS["User-Agent"]}, follow_redirects=False
+    )
+    r.raise_for_status()
+    return parse_ek_page(r.text)

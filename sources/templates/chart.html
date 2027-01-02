@@ -21,6 +21,12 @@
       Hotline
     </a>
     {% endif %}
+    {% if ek_url %}
+    <a class="btn-link" href="{{ ek_url }}" target="_blank" rel="noopener">
+      <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
+      ek.ua
+    </a>
+    {% endif %}
     <div class="lang-selector">
       <select id="lang-select" onchange="setLang(this.value)" aria-label="Language">
         <option value="uk">🇺🇦 UK</option>
@@ -34,6 +40,15 @@
 <main>
   <div class="section">
     <h2>{{ title }}</h2>
+    <div class="chart-meta">
+      {% for source, growth in [('Hotline', hotline_growth), ('ek.ua', ek_growth)] if growth %}
+      <span>
+        {{ source }}
+        <span class="{{ 'diff-up' if growth.pct > 0 else 'diff-down' if growth.pct < 0 else 'diff-zero' }}">{{ '%+.0f%%' | format(growth.pct) }}</span>
+        <span class="growth-since"><span data-i18n="growth_since">з</span> {{ growth.since.split('-') | reverse | join('.') }}</span>
+      </span>
+      {% endfor %}
+    </div>
     <div class="chart-container">
       <canvas id="price-chart"></canvas>
     </div>
@@ -47,24 +62,34 @@
 <script>
   const uahSeries = {{ uah_series | tojson }};
   const usdSeries = {{ usd_series | tojson }};
+  const ekSeries = {{ ek_series | tojson }};
 
-  const labels = uahSeries.map(([ts]) =>
-    new Date(ts).toLocaleDateString('uk-UA', { day: '2-digit', month: '2-digit', year: 'numeric' })
-  );
-  const uahData = uahSeries.map(([, v]) => v);
-  const usdData = usdSeries.map(([, v]) => v);
+  // ISO dates parse as UTC midnight, so they are formatted in UTC as well.
+  const toPoints = series => series.map(([ts, y]) => ({ x: Date.parse(ts), y }));
+  const fmtDate = ms => new Date(ms).toLocaleDateString('uk-UA', {
+    day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'UTC',
+  });
 
   const fmtUAH = v => v.toLocaleString('uk-UA', { minimumFractionDigits: 0, maximumFractionDigits: 0 }) + ' ₴';
   const fmtUSD = v => '$' + v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
+  // The sources have different dates, so pick the nearest point of each line.
+  Chart.Interaction.modes.nearestPerLine = (chart, event) =>
+    chart.getSortedVisibleDatasetMetas().filter(meta => meta.data.length).map(meta => {
+      let index = 0;
+      meta.data.forEach((el, i) => {
+        if (Math.abs(el.x - event.x) < Math.abs(meta.data[index].x - event.x)) index = i;
+      });
+      return { element: meta.data[index], datasetIndex: meta.index, index };
+    });
+
   new Chart(document.getElementById('price-chart'), {
     type: 'line',
     data: {
-      labels,
       datasets: [
         {
-          label: 'Ціна, ₴',
-          data: uahData,
+          label: 'Hotline, ₴',
+          data: toPoints(uahSeries),
           borderColor: '#4f8ef7',
           backgroundColor: 'rgba(79, 142, 247, 0.08)',
           borderWidth: 2,
@@ -74,9 +99,21 @@
           fill: true,
           yAxisID: 'y',
         },
+        ...(ekSeries.length ? [{
+          label: 'ek.ua, ₴',
+          data: toPoints(ekSeries),
+          borderColor: '#f59e0b',
+          backgroundColor: 'transparent',
+          borderWidth: 2,
+          pointRadius: 0,
+          pointHitRadius: 8,
+          tension: 0.2,
+          fill: false,
+          yAxisID: 'y',
+        }] : []),
         {
-          label: 'Ціна, $',
-          data: usdData,
+          label: 'Hotline, $',
+          data: toPoints(usdSeries),
           borderColor: '#8891a8',
           backgroundColor: 'transparent',
           borderWidth: 1.5,
@@ -91,22 +128,27 @@
     options: {
       responsive: true,
       maintainAspectRatio: false,
-      interaction: { mode: 'index', intersect: false },
+      interaction: { mode: 'nearestPerLine', intersect: false },
       plugins: {
         legend: {
           labels: { color: '#8891a8', boxWidth: 12, padding: 16 },
         },
         tooltip: {
           callbacks: {
-            label: ctx => ctx.datasetIndex === 0
-              ? ' ' + fmtUAH(ctx.parsed.y)
-              : ' ' + fmtUSD(ctx.parsed.y),
+            title: () => '',
+            label: ctx => {
+              const fmt = ctx.dataset.yAxisID === 'y' ? fmtUAH : fmtUSD;
+              const source = ctx.dataset.label.split(',')[0];
+              return ` ${source}: ${fmt(ctx.parsed.y)} · ${fmtDate(ctx.parsed.x)}`;
+            },
           },
         },
       },
       scales: {
         x: {
-          ticks: { color: '#8891a8', maxTicksLimit: 10, maxRotation: 0 },
+          type: 'linear',
+          bounds: 'data',
+          ticks: { color: '#8891a8', maxTicksLimit: 10, maxRotation: 0, callback: fmtDate },
           grid: { color: '#2a2d3a' },
         },
         y: {

@@ -5,7 +5,8 @@ Multi-tenant price-tracking dashboard for hotline.ua. Each user gets a UUID-base
 ## Features
 
 - **Dashboard** — price table with current UAH price, current minimum seller price, sparkline trend (last 60 days), purchase price/total comparison, and value change vs. purchase price
-- **Price charts** — per-product price history page with UAH and USD axes (Chart.js), accessible from the dashboard
+- **Price charts** — per-product price history page with UAH and USD axes (Chart.js), accessible from the dashboard; shows the growth in percent and, for products with an ek.ua link, the ek.ua price history
+- **ek.ua as a second source** — an optional ek.ua product link fills the dashboard prices when hotline.ua has no fresh ones (marked with an "ek.ua" label)
 - **Editor** — add/remove products via a web form with URL, title, count, purchase price, and purchase date; optionally name the list itself (shown on the dashboard and in "My tables"); export current list as YAML
 - **YAML import** — upload an existing `config.yaml` to populate a new dashboard
 - **Caching** — chart data is cached in Redis per product (default 1 hour)
@@ -48,6 +49,7 @@ products:
     purchase_price: 9999
     purchase_date: 2025-01-01
     target_price: 8999
+    ek_url: https://ek.ua/ua/<PRODUCT>.htm
 ```
 
 `url` is the only required field. A bare URL string is also accepted.

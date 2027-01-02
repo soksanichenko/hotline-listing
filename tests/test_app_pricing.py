@@ -5,6 +5,7 @@ TestClient HTTP requests) — see tests/test_app_routes.py for route coverage.""
 from datetime import UTC, datetime, timedelta
 from unittest.mock import Mock
 
+import pytest
 from hotline_prices.config import ProductConfig
 from hotline_prices.db import config_create, configs_list_with_owner_email
 
@@ -197,3 +198,151 @@ async def test_check_price_alerts_state_machine(
     # dips again after re-arming: notifies again
     await set_price_and_check(18000)
     send_mock.assert_called_once()
+
+
+# ── ek.ua fallback ───────────────────────────────────────────────────────────
+
+_URL = "https://hotline.ua/ua/cat/some-slug/"
+_EK_URL = "https://ek.ua/ua/SOME-ITEM.htm"
+_EK_PRODUCT = ProductConfig(url=_URL, ek_url=_EK_URL, purchase_price=10000, count=2)
+
+
+def _days_ago(days: int) -> datetime:
+    return datetime.now(UTC) - timedelta(days=days)
+
+
+def _set_stale_chart(fake_hotline) -> str:
+    old = _days_ago(10).strftime("%d.%m.%Y")
+    fake_hotline.set_chart(
+        "some-slug", {"priceUAH": [[old, 9500]], "priceUSD": [], "quantity": []}
+    )
+    return old
+
+
+def _set_ek(fake_hotline, avg=12000, low=11000, high=13000, days_ago=5) -> None:
+    fake_hotline.set_ek_page(
+        _EK_URL, low, high, [(_days_ago(days_ago).date().isoformat(), avg)]
+    )
+
+
+def _assert_filled_from_ek(summary) -> None:
+    assert summary.error is None
+    assert summary.stale_since is None
+    assert summary.price_uah == 12000
+    assert summary.min_price_uah == 11000
+    assert summary.quantity == 4
+    assert summary.price_usd == 0
+    assert summary.total_uah == 24000
+    assert summary.total_diff == 4000
+    assert summary.ek_price_url == _EK_URL
+
+
+async def test_ek_fills_stale_chart_without_offers(client, fake_hotline, app_module):
+    _set_stale_chart(fake_hotline)
+    _set_ek(fake_hotline)
+    _assert_filled_from_ek(await app_module._get_product(_EK_PRODUCT))
+
+
+async def test_ek_fills_when_hotline_request_fails(client, fake_hotline, app_module):
+    fake_hotline.set_status("https://hotline.ua/svc/frontend-api/graphql", 500)
+    _set_ek(fake_hotline)
+    _assert_filled_from_ek(await app_module._get_product(_EK_PRODUCT))
+
+
+async def test_ek_fills_when_hotline_has_no_chart(client, fake_hotline, app_module):
+    fake_hotline.set_chart("some-slug", None)
+    _set_ek(fake_hotline)
+    _assert_filled_from_ek(await app_module._get_product(_EK_PRODUCT))
+
+
+async def test_no_chart_and_no_ek_link_is_an_error_row(
+    client, fake_hotline, app_module
+):
+    fake_hotline.set_chart("some-slug", None)
+    summary = await app_module._get_product(ProductConfig(url=_URL))
+    assert summary.error
+    assert summary.price_uah == 0
+
+
+async def test_hotline_offers_win_over_ek(client, fake_hotline, app_module):
+    _set_stale_chart(fake_hotline)
+    fake_hotline.set_page_html(_URL, _nuxt_html([19000, 21000]))
+    _set_ek(fake_hotline)
+    summary = await app_module._get_product(_EK_PRODUCT)
+    assert summary.price_uah == 20000
+    assert summary.ek_price_url is None
+    assert _EK_URL not in fake_hotline.requested
+
+
+async def test_fresh_chart_wins_over_ek(client, fake_hotline, app_module):
+    today = _days_ago(0).strftime("%d.%m.%Y")
+    fake_hotline.set_chart(
+        "some-slug", {"priceUAH": [[today, 15000]], "priceUSD": [], "quantity": []}
+    )
+    _set_ek(fake_hotline)
+    summary = await app_module._get_product(_EK_PRODUCT)
+    assert summary.price_uah == 15000
+    assert summary.ek_price_url is None
+    assert _EK_URL not in fake_hotline.requested
+
+
+@pytest.mark.parametrize("avg,expected", [(15000, 13000), (9000, 11000)])
+async def test_ek_price_is_limited_to_current_offers(
+    client, fake_hotline, app_module, avg, expected
+):
+    _set_stale_chart(fake_hotline)
+    _set_ek(fake_hotline, avg=avg)
+    summary = await app_module._get_product(_EK_PRODUCT)
+    assert summary.price_uah == expected
+
+
+@pytest.mark.parametrize("case", ["old_point", "no_offers", "blocked"])
+async def test_unusable_ek_data_keeps_the_stale_row(
+    client, fake_hotline, app_module, case
+):
+    old = _set_stale_chart(fake_hotline)
+    if case == "old_point":
+        _set_ek(fake_hotline, days_ago=15)
+    elif case == "no_offers":
+        _set_ek(fake_hotline, low=None, high=None)
+    else:
+        fake_hotline.set_status(_EK_URL, 403)
+    summary = await app_module._get_product(_EK_PRODUCT)
+    assert summary.stale_since == old
+    assert summary.error
+    assert summary.price_uah == 9500
+    assert summary.total_diff == -1000
+    assert summary.ek_price_url is None
+
+
+async def test_ek_data_is_cached_for_both_link_forms(client, fake_hotline, app_module):
+    _set_ek(fake_hotline)
+    first = await app_module._get_ek_data(_EK_URL)
+    second = await app_module._get_ek_data("https://ek.ua/SOME-ITEM.htm")
+    assert first == second
+    assert first["low"] == 11000
+    assert [u for u in fake_hotline.requested if "ek.ua" in u] == [_EK_URL]
+
+
+async def test_price_alerts_never_use_ek(client, fake_hotline, app_module, monkeypatch):
+    send_mock = Mock()
+    monkeypatch.setattr(app_module, "send_price_alert", send_mock)
+    _set_ek(fake_hotline)
+    await config_create(
+        {"products": [{"url": _URL, "ek_url": _EK_URL, "target_price": 20000}]},
+        owner_discord_email="buyer@example.com",
+    )
+    await app_module._check_price_alerts()
+    send_mock.assert_not_called()
+    assert _EK_URL not in fake_hotline.requested
+
+
+async def test_cache_failure_with_ek_link_is_an_error_row(
+    client, app_module, monkeypatch
+):
+    async def _raise(*_args, **_kwargs):
+        raise ConnectionError("redis is down")
+
+    monkeypatch.setattr(app_module._cache, "get", _raise)
+    summary = await app_module._get_product(_EK_PRODUCT)
+    assert summary.error == "redis is down"

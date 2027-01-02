@@ -196,6 +196,8 @@ tbody tr:hover td { background: rgba(79, 142, 247, 0.05); }
 
 .chart-meta a { font-size: 0.82rem; }
 
+.growth-since { font-size: 0.82rem; color: var(--text-muted); }
+
 /* ── Cell content ────────────────────────────────────────────────────────── */
 
 .col-title a {
@@ -217,6 +219,14 @@ tbody tr:hover td { background: rgba(79, 142, 247, 0.05); }
     font-variant-numeric: tabular-nums;
     color: var(--text-muted);
 }
+
+.source-label {
+    display: block;
+    font-size: 0.72rem;
+    color: var(--text-muted);
+}
+
+.source-label:hover { color: var(--accent); }
 
 .qty { color: var(--text-muted); }
 
@@ -373,7 +383,8 @@ tfoot .row-total td {
 /* ── Responsive ──────────────────────────────────────────────────────────── */
 
 @media (max-width: 700px) {
-    header { padding: 0.75rem 1rem; }
+    header { padding: 0.75rem 1rem; flex-wrap: wrap; gap: 0.5rem; }
+    .header-right { flex-wrap: wrap; gap: 0.5rem; }
     main { padding: 1.5rem 1rem 4rem; }
     .section { padding: 1.25rem; }
 }

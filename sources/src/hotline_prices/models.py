@@ -21,6 +21,7 @@ class ProductSummary:
     price_history_uah: list[float] = field(default_factory=list)
     error: str | None = None
     stale_since: str | None = None
+    ek_price_url: str | None = None  # set when the price came from ek.ua
 
     @property
     def total_uah(self) -> float:
